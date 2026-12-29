@@ -1,0 +1,1 @@
+"""AssetDefinition - pipeline core placeholder."""

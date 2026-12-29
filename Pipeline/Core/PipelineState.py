@@ -1,0 +1,1 @@
+"""PipelineState - pipeline core placeholder."""

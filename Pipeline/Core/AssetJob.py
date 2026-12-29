@@ -1,0 +1,1 @@
+"""AssetJob - pipeline core placeholder."""

@@ -1,0 +1,1 @@
+"""AssetManifest - pipeline core placeholder."""
