@@ -1,0 +1,20 @@
+
+{
+    "schemaVersion": "1.0",
+    "rules": [
+        {
+            "ruleId": "GEO_MESH_STATISTICS_VALID",
+            "validator": "ValidateMeshStatistics",
+            "severity": "error",
+            "enabled": true,
+            "parameters": {}
+        },
+        {
+            "ruleId": "GEO_MESH_MANIFEST_CONSISTENT",
+            "validator": "ValidateMeshManifestConsistency",
+            "severity": "error",
+            "enabled": true,
+            "parameters": {}
+        }
+    ]
+}

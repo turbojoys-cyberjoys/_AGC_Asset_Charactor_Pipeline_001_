@@ -1,0 +1,7 @@
+{
+  "schemaVersion": "1.0",
+  "projectName": "AICharacterPipeline",
+  "dccApplications": ["Maya", "3dsMax", "Blender"],
+  "engineTargets": ["Unity", "Unreal"],
+  "sourceControl": "SVN"
+}

@@ -1,0 +1,9 @@
+{
+  "profileId": "StylizedHumanoid_Mid",
+  "artStyle": "Stylized",
+  "complexity": "Medium",
+  "rigProfile": "Humanoid_2",
+  "targetEngines": ["Unity", "Unreal"],
+  "targetTextureResolution": 2048,
+  "targetTriangleRange": [15000, 30000]
+}

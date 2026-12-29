@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "1.0",
+  "assetId": "CHR_Warrior_001",
+  "assetType": "Character",
+  "status": "Submitted",
+  "profile": "StylizedHumanoid_Mid",
+  "targetEngines": ["Unity", "Unreal"]
+}
