@@ -1,4 +1,20 @@
+
 {
   "schemaVersion": "1.0",
-  "rules": []
+  "rules": [
+    {
+      "ruleId": "TEX_MANIFEST_CONSISTENT",
+      "validator": "ValidateTextureManifestConsistency",
+      "severity": "error",
+      "enabled": true,
+      "parameters": {}
+    },
+    {
+      "ruleId": "TEX_METADATA_VALID",
+      "validator": "ValidateTextureMetadata",
+      "severity": "error",
+      "enabled": true,
+      "parameters": {}
+    }
+  ]
 }
