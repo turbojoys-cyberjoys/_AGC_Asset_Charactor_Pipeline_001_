@@ -1,4 +1,27 @@
+
 {
   "schemaVersion": "1.0",
-  "rules": []
+  "rules": [
+    {
+      "ruleId": "ANIM_MANIFEST_CONSISTENT",
+      "validator": "ValidateAnimationManifestConsistency",
+      "severity": "error",
+      "enabled": true,
+      "parameters": {}
+    },
+    {
+      "ruleId": "ANIM_CLIP_TIMING_VALID",
+      "validator": "ValidateAnimationClipTiming",
+      "severity": "error",
+      "enabled": true,
+      "parameters": {}
+    },
+    {
+      "ruleId": "ANIM_ROOT_MOTION_VALID",
+      "validator": "ValidateAnimationRootMotion",
+      "severity": "error",
+      "enabled": true,
+      "parameters": {}
+    }
+  ]
 }
