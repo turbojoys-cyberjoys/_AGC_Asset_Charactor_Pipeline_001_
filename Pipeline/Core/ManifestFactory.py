@@ -27,7 +27,11 @@ def create_manifest(
     Create a new character manifest with the standard pipeline structure.
 
     The returned manifest is an in-memory starting point.
-    It is not automatically validated or saved.
+    It is not automatically saved.
+
+    Required identity fields:
+        display_name: Non-empty character display name.
+        art_style: Non-empty character art style.
     """
 
     # Generate a stable identifier when the caller does not provide one.
@@ -38,9 +42,12 @@ def create_manifest(
     if not isinstance(asset_id, str) or not asset_id.strip():
         raise ValueError("asset_id must be a non-empty string.")
 
-    # Validate the display name.
+    # Validate the display name type and required value.
     if not isinstance(display_name, str):
         raise TypeError("display_name must be a string.")
+
+    if not display_name.strip():
+        raise ValueError("display_name must be a non-empty string.")
 
     # Validate the asset type.
     if not isinstance(asset_type, str) or not asset_type.strip():
@@ -50,10 +57,14 @@ def create_manifest(
     if not isinstance(character_type, str) or not character_type.strip():
         raise ValueError("character_type must be a non-empty string.")
 
-    # Validate the art style and description.
+    # Validate the art style type and required value.
     if not isinstance(art_style, str):
         raise TypeError("art_style must be a string.")
 
+    if not art_style.strip():
+        raise ValueError("art_style must be a non-empty string.")
+
+    # Validate the description.
     if not isinstance(description, str):
         raise TypeError("description must be a string.")
 
@@ -84,7 +95,6 @@ def create_manifest(
             "artStyle": art_style,
             "description": description,
         },
-
         "profile": {},
 
         "assetVersioning": {
