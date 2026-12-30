@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from CharacterAssetInitializer import initialize_character_asset
+from Pipeline.Core.AssetDefinition import AssetDefinition
 
 
 def initialize_valid_asset(asset_root, **overrides):
@@ -135,6 +136,99 @@ class TestCharacterAssetInitializer(unittest.TestCase):
             self.assertTrue(
                 manifest["identity"]["assetId"].startswith("CHR_")
             )
+
+    def test_initialize_accepts_asset_definition(self):
+        # Verify that AssetDefinition supplies the manifest identity.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            asset_root = Path(temp_dir) / "CHR_Warrior_001"
+
+            definition = AssetDefinition(
+                asset_id="CHR_Warrior_001",
+                display_name="Warrior",
+                asset_type="Character",
+                character_type="Humanoid",
+                art_style="Stylized",
+                description="Fantasy warrior.",
+            )
+
+            manifest = initialize_character_asset(
+                asset_root,
+                asset_definition=definition,
+                pipeline_version="2.0.0",
+                manifest_schema_version="1.1",
+            )
+
+            identity = manifest["identity"]
+
+            self.assertEqual(identity["assetId"], "CHR_Warrior_001")
+            self.assertEqual(identity["displayName"], "Warrior")
+            self.assertEqual(identity["assetType"], "Character")
+            self.assertEqual(identity["characterType"], "Humanoid")
+            self.assertEqual(identity["artStyle"], "Stylized")
+            self.assertEqual(identity["description"], "Fantasy warrior.")
+
+            # Verify that manifest settings remain independently configurable.
+            self.assertEqual(
+                manifest["metadata"]["pipelineVersion"],
+                "2.0.0",
+            )
+            self.assertEqual(
+                manifest["metadata"]["manifestSchemaVersion"],
+                "1.1",
+            )
+
+    def test_initialize_generates_asset_id_from_definition_when_omitted(self):
+        # Verify that an AssetDefinition can leave ID generation to the factory.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            asset_root = Path(temp_dir) / "CHR_NewCharacter"
+
+            definition = AssetDefinition(
+                display_name="New Character",
+                art_style="Stylized",
+            )
+
+            manifest = initialize_character_asset(
+                asset_root,
+                asset_definition=definition,
+            )
+
+            self.assertTrue(
+                manifest["identity"]["assetId"].startswith("CHR_")
+            )
+
+    def test_initialize_rejects_invalid_asset_definition_type(self):
+        # Verify that an unsupported definition object is rejected.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            asset_root = Path(temp_dir) / "InvalidAsset"
+
+            with self.assertRaises(TypeError):
+                initialize_character_asset(
+                    asset_root,
+                    asset_definition={"display_name": "Warrior"},
+                )
+
+            # Verify that invalid input cannot create an asset directory.
+            self.assertFalse(asset_root.exists())
+
+    def test_initialize_rejects_mixed_definition_and_identity_arguments(self):
+        # Verify that two competing identity sources cannot be supplied.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            asset_root = Path(temp_dir) / "InvalidAsset"
+
+            definition = AssetDefinition(
+                display_name="Warrior",
+                art_style="Stylized",
+            )
+
+            with self.assertRaises(ValueError):
+                initialize_character_asset(
+                    asset_root,
+                    asset_definition=definition,
+                    display_name="Different Warrior",
+                )
+
+            # Verify that ambiguous input cannot create an asset directory.
+            self.assertFalse(asset_root.exists())
 
     def test_initialize_rejects_existing_manifest(self):
         # Verify that an existing manifest is never overwritten.
