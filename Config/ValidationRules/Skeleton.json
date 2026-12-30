@@ -1,4 +1,13 @@
+
 {
   "schemaVersion": "1.0",
-  "rules": []
+  "rules": [
+    {
+      "ruleId": "SKL_MANIFEST_CONSISTENT",
+      "validator": "ValidateSkeletonManifestConsistency",
+      "severity": "error",
+      "enabled": true,
+      "parameters": {}
+    }
+  ]
 }
