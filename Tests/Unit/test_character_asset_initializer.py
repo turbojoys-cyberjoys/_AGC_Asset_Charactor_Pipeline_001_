@@ -7,6 +7,17 @@ from pathlib import Path
 from CharacterAssetInitializer import initialize_character_asset
 
 
+def initialize_valid_asset(asset_root, **overrides):
+    # Supply valid required identity fields for normal initialization tests.
+    arguments = {
+        "display_name": "Test Character",
+        "art_style": "Unspecified",
+    }
+    arguments.update(overrides)
+
+    return initialize_character_asset(asset_root, **arguments)
+
+
 class TestCharacterAssetInitializer(unittest.TestCase):
 
     def test_initialize_creates_asset_root(self):
@@ -14,7 +25,7 @@ class TestCharacterAssetInitializer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             asset_root = Path(temp_dir) / "CHR_Warrior_001"
 
-            initialize_character_asset(
+            initialize_valid_asset(
                 asset_root,
                 asset_id="CHR_Warrior_001",
                 display_name="Warrior",
@@ -27,7 +38,7 @@ class TestCharacterAssetInitializer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             asset_root = Path(temp_dir) / "CHR_Warrior_001"
 
-            initialize_character_asset(asset_root)
+            initialize_valid_asset(asset_root)
 
             expected_directories = [
                 "00_Reference",
@@ -54,10 +65,9 @@ class TestCharacterAssetInitializer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             asset_root = Path(temp_dir) / "CHR_Warrior_001"
 
-            initialize_character_asset(asset_root)
+            initialize_valid_asset(asset_root)
 
             manifest_path = asset_root / "CharacterManifest.json"
-
             self.assertTrue(manifest_path.is_file())
 
     def test_initialize_saves_valid_json(self):
@@ -65,7 +75,7 @@ class TestCharacterAssetInitializer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             asset_root = Path(temp_dir) / "CHR_Warrior_001"
 
-            initialize_character_asset(asset_root)
+            initialize_valid_asset(asset_root)
 
             manifest_path = asset_root / "CharacterManifest.json"
 
@@ -79,7 +89,7 @@ class TestCharacterAssetInitializer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             asset_root = Path(temp_dir) / "CHR_Warrior_001"
 
-            result = initialize_character_asset(
+            result = initialize_valid_asset(
                 asset_root,
                 asset_id="CHR_Warrior_001",
                 display_name="Warrior",
@@ -120,7 +130,7 @@ class TestCharacterAssetInitializer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp_dir:
             asset_root = Path(temp_dir) / "CHR_NewCharacter"
 
-            manifest = initialize_character_asset(asset_root)
+            manifest = initialize_valid_asset(asset_root)
 
             self.assertTrue(
                 manifest["identity"]["assetId"].startswith("CHR_")
@@ -139,7 +149,7 @@ class TestCharacterAssetInitializer(unittest.TestCase):
             )
 
             with self.assertRaises(FileExistsError):
-                initialize_character_asset(asset_root)
+                initialize_valid_asset(asset_root)
 
             self.assertEqual(
                 manifest_path.read_text(encoding="utf-8"),
@@ -155,6 +165,34 @@ class TestCharacterAssetInitializer(unittest.TestCase):
         # Verify that unsupported root path types are rejected.
         with self.assertRaises(TypeError):
             initialize_character_asset(123)
+
+    def test_initialize_rejects_invalid_identity_before_creating_directories(self):
+        # Verify that invalid identity data cannot leave a partial asset.
+        with tempfile.TemporaryDirectory() as temp_dir:
+            invalid_cases = [
+                {
+                    "display_name": "",
+                    "art_style": "Stylized",
+                },
+                {
+                    "display_name": "Warrior",
+                    "art_style": "",
+                },
+            ]
+
+            for index, arguments in enumerate(invalid_cases):
+                with self.subTest(arguments=arguments):
+                    asset_root = (
+                        Path(temp_dir) / "InvalidAsset_{}".format(index)
+                    )
+
+                    with self.assertRaises(ValueError):
+                        initialize_character_asset(
+                            asset_root,
+                            **arguments
+                        )
+
+                    self.assertFalse(asset_root.exists())
 
 
 if __name__ == "__main__":
