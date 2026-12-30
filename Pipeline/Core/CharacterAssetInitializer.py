@@ -23,11 +23,17 @@ def initialize_character_asset(
     Creates the standard directory structure, generates an initial
     manifest, and saves it as CharacterManifest.json.
 
+    Required identity fields:
+        display_name: Non-empty character display name.
+        art_style: Non-empty character art style.
+
     Returns:
         The created manifest dictionary.
 
     Raises:
         FileExistsError: If CharacterManifest.json already exists.
+        TypeError: If a supplied argument has an invalid type.
+        ValueError: If a required argument is empty or invalid.
     """
 
     # Validate the supplied asset root.
@@ -39,7 +45,7 @@ def initialize_character_asset(
 
     asset_root = Path(asset_root)
 
-    # Check for an existing manifest before creating anything.
+    # Check for an existing manifest before doing any initialization work.
     manifest_path = asset_root / "CharacterManifest.json"
 
     if manifest_path.exists():
@@ -47,10 +53,8 @@ def initialize_character_asset(
             "Character manifest already exists: {}".format(manifest_path)
         )
 
-    # Create the standard character asset directory structure.
-    create_character_asset_directories(asset_root)
-
-    # Generate the initial manifest using the standard factory.
+    # Construct the manifest first so invalid identity data cannot
+    # leave behind a partially created asset directory structure.
     manifest = create_manifest(
         asset_id=asset_id,
         display_name=display_name,
@@ -61,6 +65,10 @@ def initialize_character_asset(
         pipeline_version=pipeline_version,
         manifest_schema_version=manifest_schema_version,
     )
+
+    # Create the standard character asset directory structure only
+    # after the manifest input has passed factory validation.
+    create_character_asset_directories(asset_root)
 
     # Save the initial manifest in the character asset root.
     save_manifest(manifest_path, manifest)
