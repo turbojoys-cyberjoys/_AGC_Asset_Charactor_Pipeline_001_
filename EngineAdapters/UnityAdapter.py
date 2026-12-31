@@ -1,8 +1,9 @@
 
-"""Unity engine adapter for installing completed character exports."""
+"""Unity engine adapter for installing and importing character exports."""
 
 import os
 import shutil
+
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from EngineAdapters.EngineAdapter import (
@@ -10,15 +11,23 @@ from EngineAdapters.EngineAdapter import (
     EngineAdapterError,
 )
 from EngineAdapters.EngineAdapterResult import EngineAdapterResult
+from EngineAdapters.Unity.UnityEditorImportRunner import (
+    UnityEditorImportError,
+    UnityEditorImportRunner,
+)
 
 
 class UnityAdapter(EngineAdapter):
-    """Install completed Unity exports into a Unity project's Assets folder."""
+    """Install completed Unity exports and optionally run Unity Editor imports."""
 
     def __init__(
         self,
         source_root,
         destination_path="Assets/Characters",
+        editor_executable=None,
+        animation_type="Generic",
+        unity_version="Auto",
+        import_timeout_seconds=600,
     ):
         # Normalize the character asset root and reject empty input.
         try:
@@ -35,6 +44,34 @@ class UnityAdapter(EngineAdapter):
         self._destination_path = self._validate_destination_path(
             destination_path
         )
+
+        # Preserve the original staging-only behavior when no Editor is configured.
+        self._editor_import_runner = None
+
+        if editor_executable is not None:
+            # Reject empty or invalid executable configuration before creating a runner.
+            try:
+                raw_editor_executable = os.fspath(editor_executable)
+            except TypeError:
+                raise ValueError(
+                    "editor_executable must be a valid path."
+                )
+
+            if (
+                not isinstance(raw_editor_executable, str)
+                or not raw_editor_executable.strip()
+            ):
+                raise ValueError(
+                    "editor_executable must be a non-empty path."
+                )
+
+            # Configure the existing runner using the adapter's public settings.
+            self._editor_import_runner = UnityEditorImportRunner(
+                editor_executable=raw_editor_executable,
+                animation_type=animation_type,
+                expected_unity_version=unity_version,
+                timeout_seconds=import_timeout_seconds,
+            )
 
     @property
     def engine_name(self):
@@ -130,7 +167,7 @@ class UnityAdapter(EngineAdapter):
         target_record,
         project_root,
     ):
-        """Copy the completed export into the configured Unity project folder."""
+        """Stage export files and optionally import FBX files through Unity."""
 
         # Resolve the character asset root and require an existing directory.
         source_root = self._source_root.resolve()
@@ -306,7 +343,54 @@ class UnityAdapter(EngineAdapter):
                 "Unity asset import failed: {}".format(exc)
             )
 
-        # Return the common immutable result for this completed import.
+        # Keep staging-only operation backward compatible when Editor is absent.
+        if self._editor_import_runner is None:
+            return EngineAdapterResult(
+                engine=self.engine_name,
+                export_id=export_record["exportId"],
+                status="Completed",
+                imported_file_paths=tuple(imported_paths),
+                messages=(
+                    "Installed {} file(s) into Unity Assets.".format(
+                        len(imported_paths)
+                    ),
+                    "Unity Editor import was not run because "
+                    "editor_executable is not configured.",
+                ),
+            )
+
+        # Send only staged FBX files to the Unity Editor runner.
+        fbx_asset_paths = [
+            path
+            for path in imported_paths
+            if PurePosixPath(path).suffix.lower() == ".fbx"
+        ]
+
+        try:
+            editor_response = self._editor_import_runner.import_assets(
+                unity_project_root,
+                fbx_asset_paths,
+            )
+
+        except UnityEditorImportError as exc:
+            # Preserve staged files so a failed Editor import can be diagnosed.
+            return EngineAdapterResult(
+                engine=self.engine_name,
+                export_id=export_record["exportId"],
+                status="Failed",
+                imported_file_paths=tuple(imported_paths),
+                messages=(
+                    "Staged {} file(s) into Unity Assets.".format(
+                        len(imported_paths)
+                    ),
+                    "Unity Editor import failed; staged files were retained.",
+                ),
+                error=str(exc),
+            )
+
+        # Report success only after the Editor runner confirms every FBX import.
+        unity_version = editor_response["unityVersion"]
+
         return EngineAdapterResult(
             engine=self.engine_name,
             export_id=export_record["exportId"],
@@ -315,6 +399,10 @@ class UnityAdapter(EngineAdapter):
             messages=(
                 "Installed {} file(s) into Unity Assets.".format(
                     len(imported_paths)
+                ),
+                "Unity Editor imported {} FBX asset(s) using version {}.".format(
+                    len(fbx_asset_paths),
+                    unity_version,
                 ),
             ),
         )
