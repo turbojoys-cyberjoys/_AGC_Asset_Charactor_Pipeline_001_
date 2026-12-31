@@ -1,4 +1,4 @@
-```bat
+
 @echo off
 setlocal
 
@@ -9,8 +9,10 @@ REM Configure Python module search path.
 set "PYTHONPATH=%CD%\Pipeline\Core"
 
 REM Configure test discovery.
-set "TEST_DIR=Tests\Unit"
+set "UNIT_TEST_DIR=Tests\Unit"
+set "INTEGRATION_TEST_DIR=Tests\Integration"
 set "TEST_PATTERN=test_*.py"
+set "TEST_RESULT=0"
 
 echo.
 echo ==========================================
@@ -18,7 +20,8 @@ echo AI Character Pipeline - Test Runner
 echo ==========================================
 echo.
 echo Project: %CD%
-echo Test folder: %TEST_DIR%
+echo Unit tests: %UNIT_TEST_DIR%
+echo Integration tests: %INTEGRATION_TEST_DIR%
 echo Test pattern: %TEST_PATTERN%
 echo.
 
@@ -46,18 +49,30 @@ echo Using Python:
 %PYTHON_CMD% --version
 echo.
 
-REM Discover and execute all tests in the configured folder.
+REM Run the complete unit test suite.
 echo ==========================================
-echo Running Tests
+echo Running Unit Tests
 echo ==========================================
 echo.
 
-%PYTHON_CMD% -m unittest discover -s "%TEST_DIR%" -p "%TEST_PATTERN%" -v
+%PYTHON_CMD% -m unittest discover -s "%UNIT_TEST_DIR%" -p "%TEST_PATTERN%" -v
+set "UNIT_RESULT=%ERRORLEVEL%"
 
-REM Preserve the actual test execution result.
-set "TEST_RESULT=%ERRORLEVEL%"
+REM Run the end-to-end integration test suite.
+echo.
+echo ==========================================
+echo Running Integration Tests
+echo ==========================================
+echo.
 
-REM Display the final test result.
+%PYTHON_CMD% -m unittest discover -s "%INTEGRATION_TEST_DIR%" -p "%TEST_PATTERN%" -v
+set "INTEGRATION_RESULT=%ERRORLEVEL%"
+
+REM Mark the complete run as failed if either test group fails.
+if not "%UNIT_RESULT%"=="0" set "TEST_RESULT=1"
+if not "%INTEGRATION_RESULT%"=="0" set "TEST_RESULT=1"
+
+REM Display the final combined test result.
 :FINISH
 echo.
 echo ==========================================
@@ -72,8 +87,10 @@ if "%TEST_RESULT%"=="0" (
 
 echo ==========================================
 echo.
+echo Unit Test Exit Code: %UNIT_RESULT%
+echo Integration Test Exit Code: %INTEGRATION_RESULT%
+echo.
 
 REM Keep the console open and preserve the exit code.
 pause
 exit /b %TEST_RESULT%
-```
