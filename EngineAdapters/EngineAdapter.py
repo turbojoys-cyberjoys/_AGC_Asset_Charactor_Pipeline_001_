@@ -1,211 +1,342 @@
 
-"""Engine-independent contract for importing completed asset exports."""
+"""Unity engine adapter for installing completed character exports."""
 
 import os
-from abc import ABC, abstractmethod
+import shutil
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
+from EngineAdapters.EngineAdapter import (
+    EngineAdapter,
+    EngineAdapterError,
+)
 from EngineAdapters.EngineAdapterResult import EngineAdapterResult
 
 
-class EngineAdapterError(Exception):
-    """Raised when an engine adapter cannot complete an import operation."""
+class UnityAdapter(EngineAdapter):
+    """Install completed Unity exports into a Unity project's Assets folder."""
 
+    def __init__(
+        self,
+        source_root,
+        destination_path="Assets/Characters",
+        editor_executable=None,
+        animation_type="Generic",
+        unity_version="Auto",
+        import_timeout_seconds=600,
+    ):
+        # Normalize the character asset root and reject empty input.
+        try:
+            raw_source_root = os.fspath(source_root)
+        except TypeError:
+            raise ValueError("source_root must be a valid path.")
 
-class EngineAdapter(ABC):
-    """Base contract implemented by each supported engine adapter."""
+        if not isinstance(raw_source_root, str) or not raw_source_root.strip():
+            raise ValueError("source_root must be a non-empty path.")
+
+        self._source_root = Path(raw_source_root)
+
+        # Validate the configured destination as a project-relative Assets path.
+        self._destination_path = self._validate_destination_path(
+            destination_path
+        )
 
     @property
-    @abstractmethod
     def engine_name(self):
-        """Return the exact engine key used by manifest targets."""
-        raise NotImplementedError
+        """Return the manifest engine identifier."""
+        return "Unity"
 
-    @abstractmethod
+    @staticmethod
+    def _validate_destination_path(destination_path):
+        # Accept path-like values while keeping the destination project-relative.
+        try:
+            raw_path = os.fspath(destination_path)
+        except TypeError:
+            raise ValueError("destination_path must be a valid path.")
+
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise ValueError(
+                "destination_path must be a non-empty path."
+            )
+
+        # Normalize separators so Windows-style traversal is also rejected.
+        normalized = raw_path.replace("\\", "/")
+        posix_path = PurePosixPath(normalized)
+        windows_path = PureWindowsPath(raw_path)
+
+        if (
+            posix_path.is_absolute()
+            or windows_path.is_absolute()
+            or windows_path.drive
+            or ".." in posix_path.parts
+        ):
+            raise ValueError(
+                "destination_path must be a safe project-relative path."
+            )
+
+        # Unity automatically imports assets only from its Assets directory.
+        if (
+            not posix_path.parts
+            or posix_path.parts[0].lower() != "assets"
+        ):
+            raise ValueError(
+                "destination_path must be inside the Unity Assets directory."
+            )
+
+        return Path(*posix_path.parts)
+
+    @staticmethod
+    def _validate_export_file_path(file_path):
+        # Require every export reference to be a safe relative file path.
+        if not isinstance(file_path, str) or not file_path.strip():
+            raise EngineAdapterError(
+                "Export file path must be a non-empty string."
+            )
+
+        normalized = file_path.replace("\\", "/")
+        posix_path = PurePosixPath(normalized)
+        windows_path = PureWindowsPath(file_path)
+
+        if (
+            posix_path.is_absolute()
+            or windows_path.is_absolute()
+            or windows_path.drive
+            or ".." in posix_path.parts
+        ):
+            raise EngineAdapterError(
+                "Export file path must not escape the character asset root."
+            )
+
+        if not posix_path.parts:
+            raise EngineAdapterError(
+                "Export file path must identify a file."
+            )
+
+        return Path(*posix_path.parts)
+
+    @staticmethod
+    def _resolve_inside_root(root, relative_path):
+        # Resolve symlinks before checking containment to prevent path escape.
+        resolved_root = root.resolve()
+        resolved_path = (resolved_root / relative_path).resolve()
+
+        try:
+            resolved_path.relative_to(resolved_root)
+        except ValueError:
+            raise EngineAdapterError(
+                "Resolved export file is outside the source root."
+            )
+
+        return resolved_path
+
     def _import_export(
         self,
         export_record,
         target_record,
         project_root,
     ):
-        """Perform the engine-specific import operation."""
-        raise NotImplementedError
+        """Copy the completed export into the configured Unity project folder."""
 
-    def import_export(
-        self,
-        export_record,
-        target_record,
-        project_root,
-    ):
-        """Validate shared inputs, then delegate to the engine adapter."""
+        # Resolve the character asset root and require an existing directory.
+        source_root = self._source_root.resolve()
 
-        # Validate the adapter identity before using it for dispatch.
-        engine = self.engine_name
-
-        if not isinstance(engine, str) or not engine.strip():
+        if not source_root.is_dir():
             raise EngineAdapterError(
-                "Engine adapter must provide a non-empty engine_name."
+                "source_root must identify an existing directory."
             )
 
-        # Validate the selected target configuration.
-        self._validate_target_record(target_record)
+        # Resolve the Unity project and require its Assets directory.
+        unity_project_root = Path(project_root).resolve()
 
-        # Ensure the target belongs to this adapter's engine.
-        if target_record["enabled"] is not True:
+        if not unity_project_root.is_dir():
             raise EngineAdapterError(
-                "The engine target is disabled."
+                "project_root must identify an existing Unity project directory."
             )
 
-        # Validate the completed export and its output references.
-        self._validate_export_record(export_record)
+        assets_root = unity_project_root / "Assets"
 
-        if export_record["engine"] != engine:
+        if not assets_root.is_dir():
             raise EngineAdapterError(
-                "Export engine '{}' does not match adapter '{}'.".format(
-                    export_record["engine"],
-                    engine,
-                )
+                "Unity project must contain an existing Assets directory."
             )
 
-        # Require the export profile to agree with the configured target.
-        if export_record["exportProfile"] != target_record["exportProfile"]:
-            raise EngineAdapterError(
-                "Export profile does not match the engine target."
-            )
+        # Build the configured destination and confirm it remains in the project.
+        destination_root = (
+            unity_project_root / self._destination_path
+        ).resolve()
 
-        # Accept path-like objects without imposing a project layout.
         try:
-            normalized_project_root = os.fspath(project_root)
-        except TypeError:
+            destination_root.relative_to(assets_root.resolve())
+        except ValueError:
             raise EngineAdapterError(
-                "project_root must be a valid path."
+                "Unity destination must remain inside the Assets directory."
             )
 
-        if (
-            not isinstance(normalized_project_root, str)
-            or not normalized_project_root.strip()
+        # Validate every source path before creating or copying destination files.
+        files = export_record["files"]
+
+        if not files:
+            raise EngineAdapterError(
+                "Unity export must contain at least one output file."
+            )
+
+        source_files = []
+        source_parents = []
+        seen_source_paths = set()
+
+        for file_record in files:
+            # Normalize the character-relative path from the export record.
+            relative_path = self._validate_export_file_path(
+                file_record["path"]
+            )
+
+            source_path = self._resolve_inside_root(
+                source_root,
+                relative_path,
+            )
+
+            if not source_path.is_file():
+                raise EngineAdapterError(
+                    "Export file does not exist: {}".format(
+                        file_record["path"]
+                    )
+                )
+
+            # Reject duplicate physical paths even if their file IDs differ.
+            source_key = os.path.normcase(str(source_path))
+
+            if source_key in seen_source_paths:
+                raise EngineAdapterError(
+                    "Unity export contains duplicate source file paths."
+                )
+
+            seen_source_paths.add(source_key)
+            source_files.append((file_record, source_path))
+            source_parents.append(source_path.parent)
+
+        # The Unity profile declares FBX output, so require an FBX file.
+        if not any(
+            source_path.suffix.lower() == ".fbx"
+            for _, source_path in source_files
         ):
             raise EngineAdapterError(
-                "project_root must be a non-empty path."
+                "Unity export must contain at least one FBX file."
             )
 
-        # Delegate actual import behavior to the engine-specific adapter.
-        result = self._import_export(
-            export_record,
-            target_record,
-            normalized_project_root,
+        # Preserve subdirectories beneath the common export folder.
+        common_source_root = Path(
+            os.path.commonpath(
+                [str(parent) for parent in source_parents]
+            )
         )
 
-        # Require the common result type from every engine implementation.
-        if not isinstance(result, EngineAdapterResult):
-            raise EngineAdapterError(
-                "Engine adapter must return EngineAdapterResult."
+        planned_copies = []
+        seen_destination_paths = set()
+
+        for file_record, source_path in source_files:
+            # Derive a stable destination-relative path for each output file.
+            relative_destination = source_path.relative_to(
+                common_source_root
             )
 
-        # Prevent an adapter from reporting another engine's import result.
-        if result.engine != engine:
-            raise EngineAdapterError(
-                "Adapter result engine does not match the adapter."
-            )
+            destination_file = (
+                destination_root / relative_destination
+            ).resolve()
 
-        if result.export_id != export_record["exportId"]:
-            raise EngineAdapterError(
-                "Adapter result export_id does not match the export."
-            )
-
-        return result
-
-    @staticmethod
-    def _validate_target_record(target_record):
-        """Validate the shared manifest target fields."""
-
-        # Require a complete target object before engine-specific handling.
-        if not isinstance(target_record, dict):
-            raise EngineAdapterError(
-                "Target record must be a dictionary."
-            )
-
-        if not isinstance(target_record.get("enabled"), bool):
-            raise EngineAdapterError(
-                "Target record requires a boolean enabled field."
-            )
-
-        for field in ("exportProfile", "exportPath"):
-            value = target_record.get(field)
-
-            if not isinstance(value, str) or not value.strip():
+            try:
+                destination_file.relative_to(destination_root)
+            except ValueError:
                 raise EngineAdapterError(
-                    "Target record requires a non-empty '{}'.".format(field)
+                    "Unity destination file escapes the configured folder."
                 )
 
-    @staticmethod
-    def _validate_export_record(export_record):
-        """Validate the shared manifest export fields."""
+            # Reject duplicate destination names before modifying the project.
+            destination_key = os.path.normcase(str(destination_file))
 
-        # Require a completed export registered by the common pipeline.
-        if not isinstance(export_record, dict):
-            raise EngineAdapterError(
-                "Export record must be a dictionary."
+            if destination_key in seen_destination_paths:
+                raise EngineAdapterError(
+                    "Unity export contains duplicate destination paths."
+                )
+
+            seen_destination_paths.add(destination_key)
+
+            if destination_file.exists():
+                raise EngineAdapterError(
+                    "Unity destination file already exists: {}".format(
+                        destination_file
+                    )
+                )
+
+            planned_copies.append(
+                (source_path, destination_file)
             )
 
-        required_fields = (
-            "exportId",
-            "engine",
-            "exportProfile",
-            "versionId",
-            "status",
+        # Create the destination only after all export files pass preflight.
+        try:
+            destination_root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise EngineAdapterError(
+                "Could not create Unity destination: {}".format(exc)
+            )
+
+        imported_paths = []
+        created_files = []
+
+        try:
+            # Copy each validated output while preserving its relative layout.
+            for source_path, destination_file in planned_copies:
+                destination_file.parent.mkdir(
+                    parents=True,
+                    exist_ok=True,
+                )
+
+                shutil.copy2(source_path, destination_file)
+                created_files.append(destination_file)
+
+                imported_paths.append(
+                    destination_file.relative_to(
+                        unity_project_root
+                    ).as_posix()
+                )
+
+        except OSError as exc:
+            # Remove files created by this operation if a later copy fails.
+            for created_file in reversed(created_files):
+                try:
+                    created_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+            raise EngineAdapterError(
+                "Unity asset import failed: {}".format(exc)
+            )
+
+        # Return the common immutable result for this completed import.
+        return EngineAdapterResult(
+            engine=self.engine_name,
+            export_id=export_record["exportId"],
+            status="Completed",
+            imported_file_paths=tuple(imported_paths),
+            messages=(
+                "Installed {} file(s) into Unity Assets.".format(
+                    len(imported_paths)
+                ),
+            ),
         )
-
-        for field in required_fields:
-            value = export_record.get(field)
-
-            if not isinstance(value, str) or not value.strip():
-                raise EngineAdapterError(
-                    "Export record requires a non-empty '{}'.".format(field)
-                )
-
-        if export_record["status"] != "Completed":
-            raise EngineAdapterError(
-                "Only completed exports can be imported into an engine."
-            )
-
-        # Validate output references before handing them to an adapter.
-        files = export_record.get("files")
-
-        if not isinstance(files, list):
-            raise EngineAdapterError(
-                "Export record files must be a list."
-            )
-
-        seen_file_ids = set()
-
-        for index, file_record in enumerate(files):
-            if not isinstance(file_record, dict):
-                raise EngineAdapterError(
-                    "Export file at index {} must be a dictionary.".format(
-                        index
-                    )
-                )
-
-            file_id = file_record.get("fileId")
-            path = file_record.get("path")
-
-            if not isinstance(file_id, str) or not file_id.strip():
-                raise EngineAdapterError(
-                    "Export file at index {} requires a valid fileId.".format(
-                        index
-                    )
-                )
-
-            if not isinstance(path, str) or not path.strip():
-                raise EngineAdapterError(
-                    "Export file at index {} requires a valid path.".format(
-                        index
-                    )
-                )
-
-            if file_id in seen_file_ids:
-                raise EngineAdapterError(
-                    "Duplicate export file ID: {}".format(file_id)
-                )
-
-            seen_file_ids.add(file_id)
+		
+		
+    def _run_editor_import(self, project_root, staged_file_paths):
+        from EngineAdapters.Unity.UnityEditorImportRunner import (
+            UnityEditorImportRunner,
+        )
+	    
+        runner = UnityEditorImportRunner(
+            editor_executable=self.editor_executable,
+            animation_type=self.animation_type,
+            expected_unity_version=self.unity_version,
+            timeout_seconds=self.import_timeout_seconds,
+        )
+	    
+        return runner.import_assets(
+            project_root=project_root,
+            asset_paths=staged_file_paths,
+        )
