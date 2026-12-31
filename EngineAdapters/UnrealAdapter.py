@@ -1,5 +1,4 @@
-
-"""Unreal Engine adapter for installing completed character exports."""
+"""Unreal Engine adapter for installing and importing character exports."""
 
 import os
 import shutil
@@ -10,15 +9,23 @@ from EngineAdapters.EngineAdapter import (
     EngineAdapterError,
 )
 from EngineAdapters.EngineAdapterResult import EngineAdapterResult
+from EngineAdapters.Unreal.UnrealEditorImportRunner import (
+    UnrealEditorImportError,
+    UnrealEditorImportRunner,
+)
 
 
 class UnrealAdapter(EngineAdapter):
-    """Install completed exports into an Unreal project's Content folder."""
+    """Install completed exports and optionally import them in Unreal Editor."""
 
     def __init__(
         self,
         source_root,
         destination_path="Content/Characters",
+        editor_executable=None,
+        engine_version="Auto",
+        import_type="skeletal_mesh",
+        import_timeout_seconds=1800,
     ):
         # Normalize the character asset root and reject empty input.
         try:
@@ -35,6 +42,17 @@ class UnrealAdapter(EngineAdapter):
         self._destination_path = self._validate_destination_path(
             destination_path
         )
+
+        # Preserve the original staging-only mode when no Editor is configured.
+        self._editor_import_runner = None
+
+        if editor_executable is not None:
+            self._editor_import_runner = UnrealEditorImportRunner(
+                editor_executable=editor_executable,
+                engine_version=engine_version,
+                import_type=import_type,
+                timeout_seconds=import_timeout_seconds,
+            )
 
     @property
     def engine_name(self):
@@ -124,13 +142,93 @@ class UnrealAdapter(EngineAdapter):
 
         return resolved_path
 
+    @staticmethod
+    def _find_unreal_project_file(project_root):
+        # Require an unambiguous project file before launching Unreal Editor.
+        project_files = sorted(project_root.glob("*.uproject"))
+
+        if not project_files:
+            raise EngineAdapterError(
+                "Unreal Editor automation requires a .uproject file "
+                "in the project root."
+            )
+
+        if len(project_files) > 1:
+            raise EngineAdapterError(
+                "Unreal Editor automation found multiple .uproject files. "
+                "The project root must identify one project."
+            )
+
+        return project_files[0]
+
+    @staticmethod
+    def _build_editor_import_requests(
+        planned_copies,
+        content_root,
+    ):
+        # Build package destinations from the copied FBX locations.
+        requests = []
+
+        for source_path, destination_file in planned_copies:
+            if source_path.suffix.lower() != ".fbx":
+                continue
+
+            relative_package_path = destination_file.parent.relative_to(
+                content_root
+            ).as_posix()
+
+            package_path = "/Game"
+
+            if relative_package_path and relative_package_path != ".":
+                package_path += "/" + relative_package_path
+
+            requests.append({
+                "filename": str(destination_file.resolve()),
+                "destination_path": package_path,
+            })
+
+        if not requests:
+            raise EngineAdapterError(
+                "Unreal Editor automation requires at least one FBX file."
+            )
+
+        return requests
+
+    def _run_editor_import(
+        self,
+        planned_copies,
+        content_root,
+        project_root,
+    ):
+        """Run the configured Unreal Editor import after file staging."""
+
+        project_file = self._find_unreal_project_file(project_root)
+
+        import_requests = self._build_editor_import_requests(
+            planned_copies,
+            content_root,
+        )
+
+        try:
+            return self._editor_import_runner.import_assets(
+                project_file,
+                import_requests,
+            )
+
+        except UnrealEditorImportError as exc:
+            raise EngineAdapterError(
+                "Unreal Editor import failed after file staging. "
+                "The staged source files have been retained for inspection "
+                "or retry. {}".format(exc)
+            )
+
     def _import_export(
         self,
         export_record,
         target_record,
         project_root,
     ):
-        """Copy a completed export into the configured Unreal Content folder."""
+        """Install a completed export and optionally import it in Unreal."""
 
         # Resolve the character asset root and require an existing directory.
         source_root = self._source_root.resolve()
@@ -275,7 +373,7 @@ class UnrealAdapter(EngineAdapter):
                 "Could not create Unreal destination: {}".format(exc)
             )
 
-        imported_paths = []
+        installed_paths = []
         created_files = []
 
         try:
@@ -289,7 +387,7 @@ class UnrealAdapter(EngineAdapter):
                 shutil.copy2(source_path, destination_file)
                 created_files.append(destination_file)
 
-                imported_paths.append(
+                installed_paths.append(
                     destination_file.relative_to(
                         unreal_project_root
                     ).as_posix()
@@ -307,17 +405,44 @@ class UnrealAdapter(EngineAdapter):
                 "Unreal asset installation failed: {}".format(exc)
             )
 
-        # Report filesystem installation without claiming Unreal Editor import.
+        # Keep the legacy staging-only behavior when no Editor is configured.
+        if self._editor_import_runner is None:
+            return EngineAdapterResult(
+                engine=self.engine_name,
+                export_id=export_record["exportId"],
+                status="Completed",
+                imported_file_paths=tuple(installed_paths),
+                messages=(
+                    "Installed {} file(s) into Unreal Content. "
+                    "Unreal Editor asset import and .uasset creation "
+                    "are not performed because Editor automation "
+                    "is not configured.".format(len(installed_paths)),
+                ),
+            )
+
+        # Run the actual Editor import and return Unreal object paths.
+        response = self._run_editor_import(
+            planned_copies,
+            content_root.resolve(),
+            unreal_project_root,
+        )
+
+        imported_object_paths = tuple(
+            response["importedObjectPaths"]
+        )
+
         return EngineAdapterResult(
             engine=self.engine_name,
             export_id=export_record["exportId"],
             status="Completed",
-            imported_file_paths=tuple(imported_paths),
+            imported_file_paths=imported_object_paths,
             messages=(
-                "Installed {} file(s) into Unreal Content. "
-                "Unreal Editor asset import and .uasset creation "
-                "are not performed by this adapter.".format(
-                    len(imported_paths)
+                "Installed {} source file(s) into Unreal Content.".format(
+                    len(installed_paths)
+                ),
+                "Unreal Editor {} imported and saved {} asset(s).".format(
+                    response["engineVersion"],
+                    len(imported_object_paths),
                 ),
             ),
         )
